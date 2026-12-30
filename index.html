@@ -265,15 +265,15 @@ let io;
 function observeVideos(){if(!window.IntersectionObserver)return;if(!io)io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting&&e.intersectionRatio<.3&&!e.target.paused)e.target.pause()}),{threshold:[0,.3]});
   document.querySelectorAll('#m video.fv').forEach(v=>io.observe(v))}
 
-function card(X){
+function card(X,eager){
   const p=X.p,st={liked:X.liked,likes:X.likes,comments:X.comments,saved:X.saved,views:p.views},mine=S.user&&S.user.id===p.user_id;
-  const v=h('video',{cls:'fv',preload:'metadata',src:vurl(p.video_path)+'#t=0.1'});v.playsInline=true;v.loop=true;
+  const v=h('video',{cls:'fv',preload:eager?'auto':'metadata',src:vurl(p.video_path)+'#t=0.1'});v.playsInline=true;v.loop=true;
   const ico=h('div',{cls:'playico'},icon('play'));
-  v.onerror=()=>{ico.textContent='This video could not be loaded.';ico.style.color='#fff'};
+  v.onerror=()=>{const e=v.error;ico.hidden=false;ico.textContent='';ico.style.cssText='color:#fff;text-align:center;padding:16px;pointer-events:auto;align-content:center;gap:8px';ico.append(h('p',{},'Could not play this video'+(e?' (error '+e.code+')':'')+'.'),h('a',{href:vurl(p.video_path),target:'_blank',rel:'noopener',onclick:ev=>ev.stopPropagation()},'Open the video file'))};
   v.onplay=()=>{ico.hidden=true;document.querySelectorAll('#m video.fv').forEach(o=>o!==v&&o.pause());
     if(!counted.has(p.id)){counted.add(p.id);if(!mine){sb.rpc('add_view',{pid:p.id}).then(()=>{st.views++})}}};
   v.onpause=()=>ico.hidden=false;
-  const stage=h('div',{cls:'stage',onclick:()=>v.paused?v.play().catch(()=>{}):v.pause()},v,ico);
+  const stage=h('div',{cls:'stage',onclick:()=>v.paused?v.play().catch(e=>toast('Could not play: '+e.name)):v.pause()},v,ico);
   const like=h('button',{cls:'ib like','aria-label':'Like'},icon('heart'),h('span'));
   const chat=h('button',{cls:'ib','aria-label':'Comments'},icon('chat'),h('span'));
   const save=h('button',{cls:'ib save','aria-label':'Save'},icon('save'));
@@ -364,7 +364,7 @@ V.feed=async(tk)=>{
     if(S.tab==='subscribed'){const ids=[...S.subs];if(!ids.length){return{n:0,empty:'You are not subscribed to anyone yet. Subscribe to creators and their reactions show up here.'}}q=q.in('user_id',ids)}
     const{data,error}=await q;if(error)throw error;
     if(data.length)before=data[data.length-1].created_at;
-    const hy=await hydrate(data);hy.forEach(x=>box.append(card(x)));observeVideos();
+    const hy=await hydrate(data);hy.forEach(x=>box.append(card(x,box.children.length<2)));observeVideos();
     return{n:data.length,empty:'No reactions yet. Be the first: tap Create.'}};
   const r=await load();if(tk!==S.tk)return[];
   const out=[tabs,box];
@@ -519,7 +519,7 @@ Object.assign(ICON,{split:'M4 4h16v16H4zM4 12h16',bubble:'M4 4h16v16H4zM16 8.5a2
  cam:'M3 7h12v10H3zM15 11l6-3v8l-6-3',mute:'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M4 4l16 16'});
 document.querySelectorAll('[data-ic]').forEach(b=>b.append(icon(b.dataset.ic)));
 const c=$('c'),g=c.getContext('2d'),v=$('v'),me=$('me'),W=540,H=960;
-let micSrc,micGain,muted=false;
+let micSrc,micGain,muted=false,cstream=null;
 let layout='split',meTop=true,corner=0,ac,dest,mic,rec,chunks=[],t0=0,url,lock,drawing=false,outBlob=null,outType='',outUrl,want=false,fresh=false,lastDraw=0,hideT,msgT;
 const recording=()=>rec&&rec.state==='recording';
 function say(t,keep){const m=$('msg');m.textContent=t;m.hidden=!t;clearTimeout(msgT);if(t&&!keep)msgT=setTimeout(()=>m.hidden=true,6000)}
@@ -556,13 +556,14 @@ setInterval(()=>{if(!url||S.view!=='create')return;if(ac&&ac.state!=='running')a
   $('stat').textContent=clock(v.currentTime)+' / '+clock(v.duration)},500);
 $('plats').onclick=e=>{const b=e.target.closest('button');if(b)b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true')};
 $('tags').onclick=()=>{const p=$('tagpanel');p.hidden=!p.hidden;if(p.hidden)wake();else clearTimeout(hideT)};
+async function gum(c){for(let i=0;i<4;i++){try{return await navigator.mediaDevices.getUserMedia(c)}catch(e){if(i===3||!/NotReadable|Abort|Overconstrained/i.test(e.name))throw e;await new Promise(r=>setTimeout(r,500))}}}
 async function camera(){
   if(mic)return true;
   if(!navigator.mediaDevices){say('Camera needs the https:// link opened in Chrome or Safari.',true);return false}
   audio();const a={echoCancellation:true,noiseSuppression:true};
-  try{mic=await navigator.mediaDevices.getUserMedia({audio:a,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}})}
-  catch(e){try{mic=await navigator.mediaDevices.getUserMedia({audio:a});layoutTo('noface');say('No camera access. Voice only.')}
-    catch(e2){say('Allow camera and microphone in your browser settings, then try again.',true);return false}}
+  try{mic=await gum({audio:a,video:{facingMode:'user',width:{ideal:640},height:{ideal:480}}})}
+  catch(e){try{mic=await gum({audio:a});layoutTo('noface');say('Camera problem ('+e.name+'). Voice only.')}
+    catch(e2){say(/NotAllowed|Security/i.test(e2.name)?'Allow camera and microphone in your browser settings, then try again.':'Camera or mic is busy ('+e2.name+'). Close other apps that use it and try again.',true);return false}}
   if(mic.getVideoTracks().length){me.srcObject=mic;me.play().catch(()=>{})}
   micSrc=ac.createMediaStreamSource(mic);micGain=ac.createGain();micGain.gain.value=muted?0:1;micSrc.connect(micGain);micGain.connect(dest);
   $('cam').setAttribute('aria-pressed','true');say('Camera and mic on. Use earphones to avoid echo.');return true}
@@ -596,16 +597,19 @@ function draw(ts){
   const tm=$('timer');
   if(recording()){const s=Math.floor((Date.now()-t0)/1000);tm.hidden=false;tm.textContent='● '+clock(s)+' / '+clock(CFG.MAXSEC);if(s>=CFG.MAXSEC){want=false;rec.stop();v.pause();toast('3 minute limit reached.')}}else tm.hidden=true;
   requestAnimationFrame(draw)}
-$('rec').onclick=async()=>{
+$('rec').onclick=async()=>{try{await startStop()}catch(e){$('rec').classList.remove('on');say('Could not record: '+(e&&(e.message||e.name)||'unknown error'),true)}};
+async function startStop(){
   if(recording()){want=false;rec.stop();v.pause();return}
   if(!window.MediaRecorder||!c.captureStream){say('This browser cannot record. Update Chrome or Safari.',true);return}
   if(!await camera())return;audio();
   const type=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
-  const stream=new MediaStream([...c.captureStream(30).getVideoTracks(),...dest.stream.getAudioTracks()]);
+  if(!cstream)cstream=c.captureStream(30);   // one live picture feed, so a recording never starts on an empty frame
+  const stream=new MediaStream([...cstream.getVideoTracks(),...dest.stream.getAudioTracks()]);
   chunks=[];rec=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:1500000}:{videoBitsPerSecond:1500000});
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));   // let the first picture be drawn before recording starts
   rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);rec.onstop=done;rec.start(1000);t0=Date.now();$('rec').classList.add('on');
   say('Recording. Pause the video any time and keep talking. Stay on this screen. Max 3 minutes.');
-  try{lock=await navigator.wakeLock.request('screen')}catch(e){}};
+  try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
 // Leaving the app freezes the picture, so we stop and keep what was recorded.
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(recording()){want=false;rec.stop();v.pause()}else stopMic()}});
 function done(){
