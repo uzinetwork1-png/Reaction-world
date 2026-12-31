@@ -575,8 +575,11 @@ function enterCreate(){if(S.prof&&!$('handle').value)$('handle').value='@'+S.pro
 function audio(){if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();dest=ac.createMediaStreamDestination();const s=ac.createMediaElementSource(v);s.connect(dest);s.connect(ac.destination)}ac.resume()}
 function setPlay(){const p=$('play');p.textContent='';p.append(icon(v.paused?'play':'pause'))}
 $('src').onclick=()=>$('file').click();
-$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;audio();if(url)URL.revokeObjectURL(url);
-  url=URL.createObjectURL(f);keepT=0;fixes=0;want=false;fresh=true;v.src=url;v.load();say('Video ready. Tap play, then record.')};
+$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;audio();if(url)URL.revokeObjectURL(url);
+  let src=f;
+  // Gallery files are read lazily from storage, which can stall mid-video on cheap phones. Copy into memory first.
+  if(f.size<150e6){say('Loading video…');try{src=new Blob([await f.arrayBuffer()],{type:f.type||'video/mp4'})}catch(_){src=f}}
+  url=URL.createObjectURL(src);keepT=0;fixes=0;want=false;fresh=true;v.src=url;v.load();say('Video ready. Tap play, then record.')};
 v.onloadeddata=()=>{if(fresh){fresh=false;v.currentTime=0.01}};
 v.onerror=()=>say('This phone cannot play that video. Try an MP4.',true);
 v.onplay=()=>{setPlay();lastT=v.currentTime;lastMove=Date.now()};
@@ -595,7 +598,7 @@ function recover(){if(fixing||!url)return;fixing=true;fixes++;const t=keepT;
   v.load();setTimeout(()=>fixing=false,5000)}
 const clock=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'?';
 setInterval(()=>{if(!url||S.view!=='create')return;if(ac&&ac.state!=='running')ac.resume();
-  if(v.paused||v.ended||v.currentTime!==lastT){lastT=v.currentTime;lastMove=Date.now()}else if(want&&Date.now()-lastMove>2500){lastMove=Date.now();recover()}
+  if(v.paused||v.ended||v.currentTime!==lastT){lastT=v.currentTime;lastMove=Date.now()}else if(want&&Date.now()-lastMove>1200){lastMove=Date.now();say('Video stalled, restarting from '+clock(keepT)+' (state '+v.readyState+(v.error?', error '+v.error.code:'')+')');recover()}
   $('stat').textContent=clock(v.currentTime)+' / '+clock(v.duration)},500);
 $('plats').onclick=e=>{const b=e.target.closest('button');if(b)b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true')};
 $('tags').onclick=()=>{const p=$('tagpanel');p.hidden=!p.hidden;if(p.hidden)wake();else clearTimeout(hideT)};
